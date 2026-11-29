@@ -54,9 +54,7 @@ local function resolveLocalRoot()
 end
 
 local function resolveTargetPart(character)
-    if not character then
-        return nil
-    end
+    if not character then return nil end
     return character:FindFirstChild("Head")
         or character:FindFirstChild("UpperTorso")
         or character:FindFirstChild("HumanoidRootPart")
@@ -149,9 +147,10 @@ local function updateAll()
             local label = gui:FindFirstChild("ESPText")
             local state = getPlayerState(player)
             
-            -- Проверка на Downed, Ragdolling или Carried
-            local isRevive = isReviveState(state) or character:FindFirstChild("Downed") ~= nil
-            local carried = (state == "Carried")
+            -- Если игрока взяли, GetCharacterFromPlayer вернет nil (state = nil).
+            -- В таком случае, если таймер уже тикал, мы не сбрасываем его.
+            local carried = (state == "Carried") or (state == nil and downedTimers[player] ~= nil)
+            local isRevive = isReviveState(state) or character:FindFirstChild("Downed") ~= nil or carried
 
             hideDefaultName(character)
 
@@ -168,12 +167,10 @@ local function updateAll()
                 local metersText = "?m"
 
                 if isRevive then
-                    -- Инициализация таймера
                     if not downedTimers[player] then
                         downedTimers[player] = now
                     end
 
-                    -- Логика заморозки при Carried
                     if carried then
                         if not frozenTimers[player] then
                             frozenTimers[player] = now - downedTimers[player]
@@ -188,7 +185,7 @@ local function updateAll()
                     local elapsed = if frozenTimers[player] then frozenTimers[player] else (now - downedTimers[player])
                     local timeLeft = math.max(0, DOWNED_DURATION - elapsed)
                     
-                    color = Color3.fromRGB(255, 255, 0) -- Желтый ник при Downed
+                    color = Color3.fromRGB(255, 255, 0)
                     
                     suffix = string.format(" [<font color=\"#FF0000\">%s</font> <font color=\"#FFFF00\">Revives</font>]", formatTime(timeLeft))
                 else
