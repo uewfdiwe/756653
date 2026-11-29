@@ -3,11 +3,13 @@ local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 local UPDATE_INTERVAL = 0.2
-local CLEANUP_INTERVAL = 2
+local DOWNED_DURATION = 60
+
 local espInstances = {}
+local downedTimers = {}
+local frozenTimers = {}
 local updateConnection = nil
 local accumulator = 0
-local cleanupAccumulator = 0
 
 _G.ExternalESPRunning = true
 
@@ -18,6 +20,8 @@ local function clearAll()
         end
         espInstances[player] = nil
     end
+    downedTimers = {}
+    frozenTimers = {}
 end
 
 local function getPlayersFolder()
@@ -64,37 +68,15 @@ local function formatTime(seconds)
     return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
-local function getDownedTimer(model, humanoid)
-    if not model then return nil end
-    if model:GetAttribute("Downed") == true then
-        local downedAt = model:GetAttribute("DownedAt") or model:GetAttribute("DownTime")
-        local downedDuration = model:GetAttribute("DownedDuration") or 35
-        if downedAt then
-            local timeLeft = downedDuration - (workspace:GetServerTimeNow() - downedAt)
-            return math.max(0, timeLeft)
-        end
-        return 35
-    end
-    if humanoid and humanoid.Health > 0 and model:FindFirstChild("Downed") then
-        local healthPercent = humanoid.Health / humanoid.MaxHealth
-        if healthPercent < 1 then
-            return healthPercent * 35
-        end
-    end
-    return nil
+local function isDowned(character)
+    if not character then return false end
+    local state = character:GetAttribute("State")
+    return state == "Downed" or character:FindFirstChild("Downed") ~= nil
 end
 
-local function isReviving(model, humanoid)
-    if humanoid and humanoid.Health <= 0 then
-        return true
-    end
-    if not model then
-        return false
-    end
-    if model:GetAttribute("Downed") == true or model:GetAttribute("Reviving") == true then
-        return true
-    end
-    return model:FindFirstChild("Downed") ~= nil
+local function isCarried(character)
+    if not character then return false end
+    return character:GetAttribute("State") == "Carried"
 end
 
 local function hideDefaultName(character)
@@ -121,7 +103,7 @@ local function createPlayerESP(player)
     local billboard = Instance.new("BillboardGui")
     billboard.Name = "ExternalPlayerESP"
     billboard.Adornee = targetPart
-    billboard.Size = UDim2.new(0, 160, 0, 40)
+    billboard.Size = UDim2.new(0, 180, 0, 40)
     billboard.StudsOffset = Vector3.new(0, 3.5, 0)
     billboard.AlwaysOnTop = true
     billboard.MaxDistance = 1500
@@ -145,46 +127,24 @@ local function createPlayerESP(player)
     return billboard
 end
 
-local function pruneHeavyBillboards()
-    for _, player in ipairs(Players:GetPlayers()) do
-        local character = player.Character
-        if player ~= LocalPlayer and character then
-            for _, obj in ipairs(character:GetDescendants()) do
-                if obj:IsA("BillboardGui") then
-                    local labelCount = 0
-                    for _, label in ipairs(obj:GetDescendants()) do
-                        if label:IsA("TextLabel") then
-                            labelCount = labelCount + 1
-                            if labelCount > 3 then
-                                obj:Destroy()
-                                break
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-end
-
 local function updateAll()
-    if not _G.ExternalESPRunning then
-        return
-    end
+    if not _G.ExternalESPRunning then return end
 
     local myRoot = resolveLocalRoot()
+    local now = workspace:GetServerTimeNow()
 
     for player, gui in pairs(espInstances) do
         local character = player and player.Parent and resolveModel(player) or nil
         if not player or not player.Parent or not character or not gui or not gui.Parent then
-            if gui then
-                gui:Destroy()
-            end
+            if gui then gui:Destroy() end
             espInstances[player] = nil
+            downedTimers[player] = nil
+            frozenTimers[player] = nil
         else
             local targetPart = resolveTargetPart(character)
             local label = gui:FindFirstChild("ESPText")
-            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            local downed = isDowned(character)
+            local carried = isCarried(character)
 
             hideDefaultName(character)
 
@@ -200,16 +160,31 @@ local function updateAll()
                 local suffix = ""
                 local metersText = "?m"
 
-                local timer = getDownedTimer(character, humanoid)
-                local downed = isReviving(character, humanoid)
-
                 if downed then
-                    color = Color3.fromRGB(255, 255, 0)
-                    if timer and timer > 0 then
-                        suffix = " [<font color=\"#FF0000\">" .. formatTime(timer) .. " Revives</font>]"
-                    else
-                        suffix = " [<font color=\"#FF0000\">Revives</font>]"
+                    if not downedTimers[player] then
+                        downedTimers[player] = now
                     end
+
+                    if carried then
+                        if not frozenTimers[player] then
+                            frozenTimers[player] = now - downedTimers[player]
+                        end
+                    else
+                        if frozenTimers[player] then
+                            downedTimers[player] = now - frozenTimers[player]
+                            frozenTimers[player] = nil
+                        end
+                    end
+
+                    local elapsed = if frozenTimers[player] then frozenTimers[player] else (now - downedTimers[player])
+                    local timeLeft = math.max(0, DOWNED_DURATION - elapsed)
+                    
+                    color = Color3.fromRGB(255, 255, 0)
+                    
+                    suffix = string.format(" [<font color=\"#FF0000\">%s</font> <font color=\"#FFFF00\">Revives</font>]", formatTime(timeLeft))
+                else
+                    downedTimers[player] = nil
+                    frozenTimers[player] = nil
                 end
 
                 if myRoot then
@@ -237,9 +212,7 @@ end
 
 local function start()
     _G.ExternalESPRunning = true
-    if updateConnection then
-        return true
-    end
+    if updateConnection then return true end
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer and resolveModel(player) then
@@ -248,23 +221,14 @@ local function start()
     end
 
     accumulator = 0
-    cleanupAccumulator = 0
     updateConnection = RunService.Heartbeat:Connect(function(dt)
-        local delta = dt or 0
-        accumulator = accumulator + delta
-        cleanupAccumulator = cleanupAccumulator + delta
-        if cleanupAccumulator >= CLEANUP_INTERVAL then
-            cleanupAccumulator = 0
-            pcall(pruneHeavyBillboards)
+        accumulator = accumulator + (dt or 0)
+        if accumulator >= UPDATE_INTERVAL then
+            accumulator = 0
+            pcall(updateAll)
         end
-        if accumulator < UPDATE_INTERVAL then
-            return
-        end
-        accumulator = 0
-        pcall(updateAll)
     end)
     pcall(updateAll)
-
     return true
 end
 
@@ -280,11 +244,12 @@ end
 _G.StopExternalESP = stop
 
 Players.PlayerRemoving:Connect(function(player)
-    local gui = espInstances[player]
-    if gui then
-        gui:Destroy()
+    if espInstances[player] then
+        espInstances[player]:Destroy()
         espInstances[player] = nil
     end
+    downedTimers[player] = nil
+    frozenTimers[player] = nil
 end)
 
 Players.PlayerAdded:Connect(function(player)
@@ -296,16 +261,6 @@ Players.PlayerAdded:Connect(function(player)
         end
     end)
 end)
-
-local playersFolder = getPlayersFolder()
-if playersFolder then
-    playersFolder.ChildAdded:Connect(function()
-        task.wait(0.5)
-        if _G.ExternalESPRunning then
-            pcall(updateAll)
-        end
-    end)
-end
 
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(0.8)
