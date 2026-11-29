@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
+local CharacterService = require(game:GetService("ReplicatedStorage").Services.Asset.CharacterService)
 
 local UPDATE_INTERVAL = 0.2
 local DOWNED_DURATION = 60
@@ -68,15 +69,26 @@ local function formatTime(seconds)
     return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
-local function isDowned(character)
-    if not character then return false end
-    local state = character:GetAttribute("State")
-    return state == "Downed" or character:FindFirstChild("Downed") ~= nil
+local function getPlayerState(player)
+    local char
+    if player == LocalPlayer then
+        char = CharacterService:GetLocalCharacter()
+    else
+        char = CharacterService:GetCharacterFromPlayer(player)
+    end
+    return char and char.State and char.State.State or nil
 end
 
-local function isCarried(character)
-    if not character then return false end
-    return character:GetAttribute("State") == "Carried"
+local function isDowned(character, player)
+    local state = getPlayerState(player)
+    if state == "Downed" then return true end
+    if character and character:FindFirstChild("Downed") then return true end
+    return false
+end
+
+local function isCarried(character, player)
+    local state = getPlayerState(player)
+    return state == "Carried"
 end
 
 local function hideDefaultName(character)
@@ -143,8 +155,8 @@ local function updateAll()
         else
             local targetPart = resolveTargetPart(character)
             local label = gui:FindFirstChild("ESPText")
-            local downed = isDowned(character)
-            local carried = isCarried(character)
+            local downed = isDowned(character, player)
+            local carried = isCarried(character, player)
 
             hideDefaultName(character)
 
