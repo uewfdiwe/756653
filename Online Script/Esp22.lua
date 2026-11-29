@@ -79,16 +79,8 @@ local function getPlayerState(player)
     return char and char.State and char.State.State or nil
 end
 
-local function isDowned(character, player)
-    local state = getPlayerState(player)
-    if state == "Downed" then return true end
-    if character and character:FindFirstChild("Downed") then return true end
-    return false
-end
-
-local function isCarried(character, player)
-    local state = getPlayerState(player)
-    return state == "Carried"
+local function isReviveState(state)
+    return state == "Downed" or state == "Ragdolling"
 end
 
 local function hideDefaultName(character)
@@ -155,8 +147,11 @@ local function updateAll()
         else
             local targetPart = resolveTargetPart(character)
             local label = gui:FindFirstChild("ESPText")
-            local downed = isDowned(character, player)
-            local carried = isCarried(character, player)
+            local state = getPlayerState(player)
+            
+            -- Проверка на Downed, Ragdolling или Carried
+            local isRevive = isReviveState(state) or character:FindFirstChild("Downed") ~= nil
+            local carried = (state == "Carried")
 
             hideDefaultName(character)
 
@@ -172,11 +167,13 @@ local function updateAll()
                 local suffix = ""
                 local metersText = "?m"
 
-                if downed then
+                if isRevive then
+                    -- Инициализация таймера
                     if not downedTimers[player] then
                         downedTimers[player] = now
                     end
 
+                    -- Логика заморозки при Carried
                     if carried then
                         if not frozenTimers[player] then
                             frozenTimers[player] = now - downedTimers[player]
@@ -191,7 +188,7 @@ local function updateAll()
                     local elapsed = if frozenTimers[player] then frozenTimers[player] else (now - downedTimers[player])
                     local timeLeft = math.max(0, DOWNED_DURATION - elapsed)
                     
-                    color = Color3.fromRGB(255, 255, 0)
+                    color = Color3.fromRGB(255, 255, 0) -- Желтый ник при Downed
                     
                     suffix = string.format(" [<font color=\"#FF0000\">%s</font> <font color=\"#FFFF00\">Revives</font>]", formatTime(timeLeft))
                 else
