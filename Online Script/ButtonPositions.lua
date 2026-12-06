@@ -8,6 +8,7 @@ local buttonGUIs = {
     "DraconicRespawnButtonGUI",
     "AutoCarryButtonGUI",
     "AutoReviveButtonGUI",
+    "DefibButtonGUI",
     "SlideButtonGUI",
     "GravityButtonGUI",
     "CrouchButtonGUI",
