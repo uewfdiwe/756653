@@ -7,17 +7,24 @@ local function getRS()
     return game:GetService("ReplicatedStorage")
 end
 
-local function getContent()
-    local RS = getRS()
+local function safeRequire(path)
     local ok, mod = pcall(function()
-        return require(RS.Services.Items.Content)
+        return require(path)
     end)
-    if ok and type(mod) == "table" then return mod end
-    local ok2, mod2 = pcall(function()
-        return require(RS.Items.Content)
-    end)
-    if ok2 and type(mod2) == "table" then return mod2 end
+    if ok and type(mod) == "table" then
+        return mod
+    end
     return nil
+end
+
+local function getModules()
+    local RS = getRS()
+    local Items = RS:FindFirstChild("Items")
+    local Protocol = Items and safeRequire(Items:FindFirstChild("Protocol"))
+    local Content = Items and safeRequire(Items:FindFirstChild("Content"))
+    local Delivery = Items and safeRequire(Items:FindFirstChild("Delivery"))
+    local Requests = Items and safeRequire(Items:FindFirstChild("Requests"))
+    return Protocol, Content, Delivery, Requests
 end
 
 local function getItemContentFolder()
@@ -44,7 +51,7 @@ local function getEmoteId(entry)
 end
 
 local function getVisualPart(module, partName)
-    local Content = getContent()
+    local _, Content = getModules()
     if Content then
         local ok, part = pcall(function()
             return Content.Peek(module, partName)
@@ -52,6 +59,24 @@ local function getVisualPart(module, partName)
         if ok and part then return part end
     end
     return module:FindFirstChild(partName)
+end
+
+local function forceDelivery(entry, partName)
+    local Protocol, Content, Delivery, Requests = getModules()
+    local id = getEmoteId(entry)
+    if not id then return end
+
+    if Requests then
+        pcall(function()
+            Requests.Forget(id)
+        end)
+    end
+
+    if Delivery then
+        pcall(function()
+            Delivery.Request(id, Protocol and Protocol.FullRequest or 4)
+        end)
+    end
 end
 
 function EmoteChanger.scan()
@@ -284,6 +309,11 @@ function EmoteChanger.replace(targetName, donorName, selectionVariant)
         folderReplaced = copyAllParts(targetFolder, donorFolder)
     end
 
+    forceDelivery(targetEntry, "Character")
+    forceDelivery(targetEntry, "Viewmodel")
+    forceDelivery(targetEntry, "Visual")
+    forceDelivery(targetEntry, "Selection")
+
     local variantText = selectionVariant and (" [Variant: " .. selectionVariant .. "]") or ""
     return true, string.format(
         "Replaced module (%d/%d) and ItemContent parts (%d) from '%s'%s to '%s'",
@@ -341,6 +371,9 @@ function EmoteChanger.restore(targetName)
         data.UIInfo = data.UIInfo or {}
         if saved.header ~= nil then data.UIInfo.Header = saved.header end
     end
+
+    forceDelivery(entry, "Character")
+    forceDelivery(entry, "Viewmodel")
 
     return true, string.format("Restored %d module objects and ItemContent folder for '%s'", restored, targetName)
 end
