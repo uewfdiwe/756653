@@ -7,15 +7,6 @@ local function getRS()
     return game:GetService("ReplicatedStorage")
 end
 
-local function getProtocol()
-    local RS = getRS()
-    local ok, mod = pcall(function()
-        return require(RS.Services.Items.Protocol)
-    end)
-    if ok and type(mod) == "table" then return mod end
-    return nil
-end
-
 local function getContent()
     local RS = getRS()
     local ok, mod = pcall(function()
@@ -118,7 +109,9 @@ function EmoteChanger.scan()
     end
 
     local names = {}
-    for name, _ in pairs(emoteRegistry) do table.insert(names, name) end
+    for name, _ in pairs(emoteRegistry) do
+        table.insert(names, name)
+    end
     table.sort(names)
 
     return names, found
@@ -193,21 +186,39 @@ local function saveOriginalEmote(name)
     originalEmoteContents[name] = saved
 end
 
-local function replacePartsInFolder(folder, donorFolder)
-    if not folder or not donorFolder then return 0 end
+local function copyAllParts(targetFolder, donorFolder)
+    if not targetFolder or not donorFolder then return 0 end
 
-    for _, child in ipairs(folder:GetChildren()) do
-        child:Destroy()
+    local parts = {
+        "Character",
+        "CharacterClassic",
+        "Viewmodel",
+        "Headgear",
+        "Classic",
+        "Selection",
+        "Visual",
+        "Aura",
+        "Variant",
+        "VariantViewmodel",
+    }
+
+    local copied = 0
+    for _, partName in ipairs(parts) do
+        local donorPart = donorFolder:FindFirstChild(partName)
+        local targetPart = targetFolder:FindFirstChild(partName)
+
+        if targetPart then
+            targetPart:Destroy()
+        end
+
+        if donorPart then
+            local clone = donorPart:Clone()
+            clone.Parent = targetFolder
+            copied = copied + 1
+        end
     end
 
-    local count = 0
-    for _, child in ipairs(donorFolder:GetChildren()) do
-        local clone = child:Clone()
-        clone.Parent = folder
-        count = count + 1
-    end
-
-    return count
+    return copied
 end
 
 function EmoteChanger.replace(targetName, donorName, selectionVariant)
@@ -241,26 +252,6 @@ function EmoteChanger.replace(targetName, donorName, selectionVariant)
     copyField("EmoteInfo", "Sound")
     copyField("UIInfo", "Header")
 
-    local targetId = getEmoteId(targetEntry)
-    local donorId = getEmoteId(donorEntry)
-
-    local targetFolder = targetId and getPartFolder(targetId)
-    local donorFolder = donorId and getPartFolder(donorId)
-
-    local folderReplaced = 0
-
-    if targetFolder and donorFolder then
-        if selectionVariant and selectionVariant ~= "" then
-            local targetVariant = targetFolder:FindFirstChild(selectionVariant)
-            local donorVariant = donorFolder:FindFirstChild(selectionVariant)
-            if targetVariant and donorVariant then
-                folderReplaced = replacePartsInFolder(targetVariant, donorVariant)
-            end
-        else
-            folderReplaced = replacePartsInFolder(targetFolder, donorFolder)
-        end
-    end
-
     local removedCount = 0
     for _, child in ipairs(targetEntry.module:GetChildren()) do
         child:Destroy()
@@ -276,17 +267,26 @@ function EmoteChanger.replace(targetName, donorName, selectionVariant)
         end
     end
 
-    local donorChildren = sourceModule:GetChildren()
     local addedCount = 0
-    for _, child in ipairs(donorChildren) do
+    for _, child in ipairs(sourceModule:GetChildren()) do
         local clone = child:Clone()
         clone.Parent = targetEntry.module
         addedCount = addedCount + 1
     end
 
+    local targetId = getEmoteId(targetEntry)
+    local donorId = getEmoteId(donorEntry)
+    local targetFolder = targetId and getPartFolder(targetId)
+    local donorFolder = donorId and getPartFolder(donorId)
+
+    local folderReplaced = 0
+    if targetFolder and donorFolder then
+        folderReplaced = copyAllParts(targetFolder, donorFolder)
+    end
+
     local variantText = selectionVariant and (" [Variant: " .. selectionVariant .. "]") or ""
     return true, string.format(
-        "Replaced module (%d/%d) and ItemContent folder (%d parts) from '%s'%s to '%s'",
+        "Replaced module (%d/%d) and ItemContent parts (%d) from '%s'%s to '%s'",
         removedCount, addedCount, folderReplaced, donorName, variantText, targetName
     )
 end
